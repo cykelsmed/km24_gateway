@@ -127,33 +127,81 @@ def get_modules():
             "error": str(e)
         }
 
-def search_hits(search_term=None, module_id=None, page=1, page_size=50):
+def create_step(name, module_id, parts, lookback_days=30):
     """
-    Search KM24 data - REQUIRES API key
+    Opret overvågning (step) - REQUIRES API key
+    
+    KM24 er subscription-based! Du opretter steps med filtre, 
+    og systemet finder automatisk hits over tid.
     
     Args:
-        search_term: Optional search query
-        module_id: Optional module ID to filter by
-        page: Page number (default: 1)
-        page_size: Results per page (default: 50)
+        name: Dit navn på overvågningen
+        module_id: Modul ID (fx 280 for Udbud)
+        parts: Liste af filtre [{"modulePartId": 134, "values": ["Aarhus"]}]
+        lookback_days: Hvor mange dage tilbage? (1-90)
     
     Returns:
         dict with 'success' and 'data' or 'error'
     """
-    params = {
-        "page": page,
-        "page_size": page_size
+    step_data = {
+        "name": name,
+        "moduleId": module_id,
+        "lookbackDays": lookback_days,
+        "onlyActive": False,
+        "onlySubscribed": False,
+        "parts": parts
     }
     
-    if search_term:
-        params["search"] = search_term
+    try:
+        response = requests.post(
+            f"{GATEWAY_URL}/steps/main",
+            headers={"X-API-Key": API_KEY},
+            json=step_data,
+            timeout=30
+        )
+        
+        if response.status_code in (200, 201):
+            return {
+                "success": True,
+                "data": response.json()
+            }
+        elif response.status_code == 401:
+            return {
+                "success": False,
+                "error": "Invalid API key"
+            }
+        else:
+            return {
+                "success": False,
+                "error": f"HTTP {response.status_code}: {response.text}"
+            }
+            
+    except Exception as e:
+        return {
+            "success": False,
+            "error": str(e)
+        }
+
+def list_steps(module_id=None, page=1, page_size=25):
+    """
+    Hent liste over alle dine steps - REQUIRES API key
+    
+    Args:
+        module_id: Optional - filtrer til specifikt modul
+        page: Side nummer
+        page_size: Antal per side
+    
+    Returns:
+        dict with 'success' and 'data' or 'error'
+    """
+    params = {"page": page, "pageSize": page_size}
     if module_id:
-        params["module"] = module_id
+        params["moduleId"] = module_id
     
     try:
         response = requests.get(
-            f"{GATEWAY_URL}/hits",
-            headers={"X-API-Key": API_KEY},  # ⚠️ REQUIRED!
+            f"{GATEWAY_URL}/steps/main",
+            headers={"X-API-Key": API_KEY},
             params=params,
             timeout=30
         )
@@ -163,10 +211,137 @@ def search_hits(search_term=None, module_id=None, page=1, page_size=50):
                 "success": True,
                 "data": response.json()
             }
-        elif response.status_code == 401:
+        else:
             return {
                 "success": False,
-                "error": "Invalid API key"
+                "error": f"HTTP {response.status_code}"
+            }
+            
+    except Exception as e:
+        return {
+            "success": False,
+            "error": str(e)
+        }
+
+def get_step_hits(step_id, page=1, page_size=25):
+    """
+    Hent hits fra specifik step - REQUIRES API key
+    
+    Args:
+        step_id: Step ID (fra create_step response)
+        page: Side nummer
+        page_size: Antal hits per side
+    
+    Returns:
+        dict with 'success' and 'data' or 'error'
+    """
+    params = {
+        "page": page,
+        "pageSize": page_size,
+        "ordering": "-hitDatetime"  # Nyeste først
+    }
+    
+    try:
+        response = requests.get(
+            f"{GATEWAY_URL}/steps/main/hits/{step_id}",
+            headers={"X-API-Key": API_KEY},
+            params=params,
+            timeout=30
+        )
+        
+        if response.status_code == 200:
+            return {
+                "success": True,
+                "data": response.json()
+            }
+        elif response.status_code == 404:
+            return {
+                "success": False,
+                "error": "Step not found"
+            }
+        else:
+            return {
+                "success": False,
+                "error": f"HTTP {response.status_code}"
+            }
+            
+    except Exception as e:
+        return {
+            "success": False,
+            "error": str(e)
+        }
+
+def delete_step(step_id):
+    """
+    Slet step - REQUIRES API key
+    
+    Args:
+        step_id: Step ID der skal slettes
+    
+    Returns:
+        dict with 'success' and 'data' or 'error'
+    """
+    try:
+        response = requests.delete(
+            f"{GATEWAY_URL}/steps/main/{step_id}",
+            headers={"X-API-Key": API_KEY},
+            timeout=30
+        )
+        
+        if response.status_code in (200, 204):
+            return {
+                "success": True,
+                "data": {"message": "Step deleted"}
+            }
+        elif response.status_code == 404:
+            return {
+                "success": False,
+                "error": "Step not found"
+            }
+        else:
+            return {
+                "success": False,
+                "error": f"HTTP {response.status_code}"
+            }
+            
+    except Exception as e:
+        return {
+            "success": False,
+            "error": str(e)
+        }
+
+def get_all_hits(page=1, page_size=50):
+    """
+    Hent hits fra ALLE dine steps - REQUIRES API key
+    
+    VIGTIGT: Dette henter hits fra alle steps - ingen filtrering mulig!
+    Hvis du vil filtrere, skal du oprette et specifikt step og bruge get_step_hits().
+    
+    Args:
+        page: Side nummer
+        page_size: Antal hits per side
+    
+    Returns:
+        dict with 'success' and 'data' or 'error'
+    """
+    params = {
+        "page": page,
+        "pageSize": page_size,
+        "ordering": "-hitDatetime"
+    }
+    
+    try:
+        response = requests.get(
+            f"{GATEWAY_URL}/hits",
+            headers={"X-API-Key": API_KEY},
+            params=params,
+            timeout=30
+        )
+        
+        if response.status_code == 200:
+            return {
+                "success": True,
+                "data": response.json()
             }
         else:
             return {
@@ -182,8 +357,88 @@ def search_hits(search_term=None, module_id=None, page=1, page_size=50):
 
 # ==================== EXAMPLES ====================
 
+def example_step_workflow():
+    """
+    KORREKT KM24 WORKFLOW - Step-baseret overvågning
+    
+    Dette eksempel viser den rigtige måde at bruge KM24 på:
+    1. Opret step med filtre
+    2. Hent hits fra step'et
+    """
+    
+    print("=" * 70)
+    print("🔔 EXAMPLE: Step-baseret Overvågning (Korrekt Workflow)")
+    print("=" * 70)
+    
+    # Step 1: Check gateway is online
+    print("\n1️⃣ Checking gateway health...")
+    if not check_gateway_health():
+        print("❌ Gateway not available. Stopping.")
+        return
+    
+    # Step 2: Hent modul for at se parts
+    print("\n2️⃣ Getting module info (Udbud - ID: 280)...")
+    module_result = get_modules()
+    if not module_result["success"]:
+        print(f"❌ Failed: {module_result['error']}")
+        return
+    
+    # Step 3: Opret step med filtre
+    print("\n3️⃣ Creating monitoring step...")
+    step_result = create_step(
+        name="Test: Udbud i Aarhus",
+        module_id=280,  # Udbud
+        parts=[
+            {
+                "modulePartId": 134,  # Kommune (check modul først!)
+                "values": ["Aarhus"]
+            }
+        ],
+        lookback_days=30
+    )
+    
+    if not step_result["success"]:
+        print(f"❌ Step creation failed: {step_result['error']}")
+        return
+    
+    step = step_result["data"]
+    step_id = step.get("id")
+    print(f"✅ Step created with ID: {step_id}")
+    print(f"   Name: {step.get('name')}")
+    
+    # Step 4: Hent hits fra step
+    print(f"\n4️⃣ Fetching hits from step {step_id}...")
+    hits_result = get_step_hits(step_id, page_size=10)
+    
+    if not hits_result["success"]:
+        print(f"❌ Failed to get hits: {hits_result['error']}")
+    else:
+        data = hits_result["data"]
+        count = data.get("count", 0)
+        items = data.get("items", [])
+        
+        print(f"✅ Found {count} total hits")
+        
+        if items:
+            print(f"\nFirst {len(items)} hits:")
+            for i, hit in enumerate(items, 1):
+                title = hit.get("title", "N/A")
+                date = hit.get("hitDatetime", "N/A")
+                print(f"{i}. {title}")
+                print(f"   Date: {date}\n")
+        else:
+            print("   (No hits yet - step will find hits over time)")
+    
+    # Step 5: Cleanup - slet test step
+    print(f"\n5️⃣ Cleaning up test step...")
+    delete_result = delete_step(step_id)
+    if delete_result["success"]:
+        print(f"✅ Test step deleted")
+    else:
+        print(f"⚠️ Could not delete step: {delete_result['error']}")
+
 def example_workflow():
-    """Complete example workflow"""
+    """Legacy example - company search"""
     
     print("=" * 70)
     print("🍬 EXAMPLE: Search for candy shops in Copenhagen")
@@ -205,7 +460,7 @@ def example_workflow():
     
     # Step 3: Process results
     data = result["data"]
-    items = data.get("items", [])
+    items = data.get("results", data.get("items", []))
     
     if not items:
         print("No results found")
@@ -253,7 +508,11 @@ if __name__ == "__main__":
     # Run simple test first
     simple_test()
     
-    # Then run full example
+    # Run step-based workflow (RECOMMENDED)
+    print("\n" + "=" * 70 + "\n")
+    example_step_workflow()
+    
+    # Optional: Run legacy company search example
     print("\n" + "=" * 70 + "\n")
     example_workflow()
 

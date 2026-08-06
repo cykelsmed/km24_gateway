@@ -61,13 +61,33 @@ curl -H "X-API-Key: your-key" http://localhost:5001/modules
 
 ## API Endpoints
 
+### Core Endpoints
+
 | Endpoint | Auth | Method | Description |
 |----------|------|--------|-------------|
 | `/health` | ❌ | GET | Health check |
 | `/` | ❌ | GET | HTML documentation |
 | `/modules` | ✅ | GET | List all KM24 modules |
-| `/modules/<id>` | ✅ | GET | Get module details |
-| `/hits` | ✅ | GET | Search KM24 data |
+| `/modules/<id>` | ✅ | GET | Get module details with parts |
+
+### Steps (Overvågninger) - CORE FEATURE
+
+**⚠️ Vigtigt:** KM24 er subscription-based. Du opretter "steps" med filtre, og systemet finder hits automatisk.
+
+| Endpoint | Auth | Method | Description |
+|----------|------|--------|-------------|
+| `/steps/main` | ✅ | POST | Create monitoring step with filters |
+| `/steps/main` | ✅ | GET | List all your steps |
+| `/steps/main/<step_id>` | ✅ | GET | Get step details |
+| `/steps/main/<step_id>` | ✅ | PUT | Update step |
+| `/steps/main/<step_id>` | ✅ | DELETE | Delete step |
+| `/steps/main/hits/<step_id>` | ✅ | GET | Get hits from specific step |
+
+### Other Endpoints
+
+| Endpoint | Auth | Method | Description |
+|----------|------|--------|-------------|
+| `/hits` | ✅ | GET | Get hits from ALL steps (no filtering) |
 | `/companies/search` | ✅ | GET | Search companies |
 | `/persons/search` | ✅ | GET | Search persons |
 | `/domains/search` | ✅ | GET | Search domains |
@@ -76,7 +96,9 @@ curl -H "X-API-Key: your-key" http://localhost:5001/modules
 
 ## Usage Examples
 
-### Python
+### Step-based Workflow (RECOMMENDED)
+
+KM24 er subscription-based. Her er den korrekte workflow:
 
 ```python
 import requests
@@ -84,6 +106,47 @@ import requests
 GATEWAY_URL = "https://km24-gateway.fly.dev"
 API_KEY = "your-gateway-api-key"
 
+# 1. Get module to see available parts
+response = requests.get(
+    f"{GATEWAY_URL}/modules/280",  # Udbud
+    headers={"X-API-Key": API_KEY}
+)
+module = response.json()
+
+# 2. Create monitoring step with filters
+step_data = {
+    "name": "Udbud i Aarhus",
+    "moduleId": 280,
+    "lookbackDays": 30,
+    "parts": [
+        {
+            "modulePartId": 134,  # Kommune (check module first!)
+            "values": ["Aarhus"]
+        }
+    ]
+}
+
+response = requests.post(
+    f"{GATEWAY_URL}/steps/main",
+    headers={"X-API-Key": API_KEY},
+    json=step_data
+)
+step = response.json()
+step_id = step["id"]
+
+# 3. Get hits from your step
+response = requests.get(
+    f"{GATEWAY_URL}/steps/main/hits/{step_id}",
+    headers={"X-API-Key": API_KEY},
+    params={"pageSize": 20}
+)
+hits = response.json()
+print(f"Found {hits['count']} hits")
+```
+
+### Company Search
+
+```python
 # Search companies
 response = requests.get(
     f"{GATEWAY_URL}/companies/search",
@@ -94,12 +157,24 @@ response = requests.get(
 
 if response.status_code == 200:
     data = response.json()
-    print(f"Found {len(data['items'])} companies")
+    results = data.get('results', data.get('items', []))
+    print(f"Found {len(results)} companies")
 ```
 
-### cURL
+### cURL Examples
 
 ```bash
+# Create step
+curl -X POST \
+  -H "X-API-Key: your-key" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "Test", "moduleId": 280, "lookbackDays": 30, "parts": []}' \
+  https://km24-gateway.fly.dev/steps/main
+
+# Get hits from step
+curl -H "X-API-Key: your-key" \
+  https://km24-gateway.fly.dev/steps/main/hits/12345
+
 # Search companies
 curl -H "X-API-Key: your-key" \
   "https://km24-gateway.fly.dev/companies/search?q=transport"

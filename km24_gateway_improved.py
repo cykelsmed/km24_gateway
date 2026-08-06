@@ -237,13 +237,52 @@ def index():
         
         <div class="endpoint">
             <span class="method">GET</span> /modules/&lt;id&gt;
-            <p>Hent detaljer om specifikt modul via ID</p>
+            <p>Hent detaljer om specifikt modul via ID med tilgængelige parts</p>
+        </div>
+        
+        <h2 style="margin-top: 40px;">🔔 Steps (Overvågninger) - CORE FEATURE</h2>
+        <p><strong>Vigtigt:</strong> KM24 er subscription-based. Du opretter "steps" (overvågninger) med filtre, 
+        og systemet finder automatisk hits over tid.</p>
+        
+        <div class="endpoint">
+            <span class="method post">POST</span> /steps/main
+            <p>Opret ny overvågning med filtre</p>
+            <p><strong>Body:</strong> <code>{"name": "...", "moduleId": 280, "lookbackDays": 30, "parts": [...]}</code></p>
         </div>
         
         <div class="endpoint">
+            <span class="method">GET</span> /steps/main
+            <p>Hent liste over alle dine steps</p>
+            <p><strong>Query params:</strong> <code>moduleId</code> (optional), <code>page</code>, <code>pageSize</code></p>
+        </div>
+        
+        <div class="endpoint">
+            <span class="method">GET</span> /steps/main/&lt;step_id&gt;
+            <p>Hent detaljer om specifik step</p>
+        </div>
+        
+        <div class="endpoint">
+            <span class="method">GET</span> /steps/main/hits/&lt;step_id&gt;
+            <p>Hent hits fra en specifik step</p>
+            <p><strong>Query params:</strong> <code>page</code>, <code>pageSize</code>, <code>ordering</code></p>
+        </div>
+        
+        <div class="endpoint">
+            <span class="method post">PUT</span> /steps/main/&lt;step_id&gt;
+            <p>Opdater eksisterende step</p>
+        </div>
+        
+        <div class="endpoint">
+            <span class="method delete">DELETE</span> /steps/main/&lt;step_id&gt;
+            <p>Slet step</p>
+        </div>
+        
+        <h2 style="margin-top: 40px;">📊 Hits & Search</h2>
+        
+        <div class="endpoint">
             <span class="method">GET</span> /hits
-            <p>Hent hits/resultater fra søgninger</p>
-            <p><strong>Query params:</strong> <code>page</code>, <code>page_size</code>, <code>module</code>, <code>search</code></p>
+            <p>Hent hits fra ALLE dine steps (ingen filtrering mulig)</p>
+            <p><strong>Query params:</strong> <code>page</code>, <code>pageSize</code>, <code>ordering</code></p>
         </div>
         
         <div class="endpoint">
@@ -272,24 +311,26 @@ def index():
             <p><strong>Methods:</strong> GET, POST, PUT, DELETE</p>
         </div>
         
-        <h2>💡 Eksempel på brug</h2>
+        <h2>💡 Eksempel: Step-baseret Workflow</h2>
         
-        <p>Fra Claude AI Skill:</p>
+        <p>KM24 er subscription-based. Her er den korrekte workflow:</p>
         <div class="code">
-# Hent alle moduler<br>
-curl -H "X-API-Key: $GATEWAY_API_KEY" \\<br>
-&nbsp;&nbsp;https://your-gateway.com/modules<br>
+# 1. Hent modul for at se tilgængelige parts<br>
+curl -H "X-API-Key: $KEY" \\<br>
+&nbsp;&nbsp;https://your-gateway.com/modules/280<br>
 <br>
-# Søg virksomheder<br>
-curl -H "X-API-Key: $GATEWAY_API_KEY" \\<br>
-&nbsp;&nbsp;"https://your-gateway.com/companies/search?q=transport"<br>
-<br>
-# Generic proxy<br>
+# 2. Opret step med filtre<br>
 curl -X POST \\<br>
-&nbsp;&nbsp;-H "X-API-Key: $GATEWAY_API_KEY" \\<br>
+&nbsp;&nbsp;-H "X-API-Key: $KEY" \\<br>
 &nbsp;&nbsp;-H "Content-Type: application/json" \\<br>
-&nbsp;&nbsp;-d '{{"module": "cvr_search", "query": "..."}}' \\<br>
-&nbsp;&nbsp;https://your-gateway.com/proxy/search
+&nbsp;&nbsp;-d '{{"name": "Udbud i Aarhus", "moduleId": 280, \\<br>
+&nbsp;&nbsp;&nbsp;&nbsp;"lookbackDays": 30, "parts": [{{"modulePartId": 134, \\<br>
+&nbsp;&nbsp;&nbsp;&nbsp;"values": ["Aarhus"]}}]}}' \\<br>
+&nbsp;&nbsp;https://your-gateway.com/steps/main<br>
+<br>
+# 3. Hent hits fra dit step (step_id fra response)<br>
+curl -H "X-API-Key: $KEY" \\<br>
+&nbsp;&nbsp;https://your-gateway.com/steps/main/hits/12345
         </div>
         
         <h2>📖 Documentation</h2>
@@ -333,15 +374,64 @@ def get_module_details(module_id):
 @require_api_key
 @limiter.limit("50 per hour")
 def get_hits():
-    """Hent hits/resultater"""
+    """Hent hits/resultater fra ALLE dine steps - ingen filtrering mulig her"""
     params = {
         'page': request.args.get('page', 1),
-        'page_size': request.args.get('page_size', 50),
-        'module': request.args.get('module'),
-        'search': request.args.get('search')
+        'pageSize': request.args.get('pageSize', request.args.get('page_size', 50)),
+        'ordering': request.args.get('ordering', '-hitDatetime')
     }
     params = {k: v for k, v in params.items() if v is not None}
     return km24_request("GET", "/hits", params=params)
+
+@app.route('/steps/main', methods=['GET', 'POST'])
+@require_api_key
+@limiter.limit("100 per hour")
+def steps_main():
+    """Hent alle steps eller opret nyt step"""
+    if request.method == 'GET':
+        params = {
+            'moduleId': request.args.get('moduleId'),
+            'page': request.args.get('page', 1),
+            'pageSize': request.args.get('pageSize', 25)
+        }
+        params = {k: v for k, v in params.items() if v is not None}
+        return km24_request("GET", "/steps/main", params=params)
+    
+    elif request.method == 'POST':
+        json_data = request.get_json()
+        if not json_data:
+            return jsonify({"error": "Request body required"}), 400
+        return km24_request("POST", "/steps/main", json_data=json_data)
+
+@app.route('/steps/main/<int:step_id>', methods=['GET', 'PUT', 'DELETE'])
+@require_api_key
+@limiter.limit("100 per hour")
+def steps_detail(step_id):
+    """Hent, opdater eller slet specifik step"""
+    if request.method == 'GET':
+        return km24_request("GET", f"/steps/main/{step_id}")
+    
+    elif request.method == 'PUT':
+        json_data = request.get_json()
+        if not json_data:
+            return jsonify({"error": "Request body required"}), 400
+        return km24_request("PUT", f"/steps/main/{step_id}", json_data=json_data)
+    
+    elif request.method == 'DELETE':
+        return km24_request("DELETE", f"/steps/main/{step_id}")
+
+@app.route('/steps/main/hits/<int:step_id>', methods=['GET'])
+@require_api_key
+@limiter.limit("50 per hour")
+def steps_hits(step_id):
+    """Hent hits fra specifik step"""
+    params = {
+        'page': request.args.get('page', 1),
+        'pageSize': request.args.get('pageSize', 25),
+        'ordering': request.args.get('ordering', '-hitDatetime')
+    }
+    params = {k: v for k, v in params.items() if v is not None}
+    return km24_request("GET", f"/steps/main/hits/{step_id}", params=params)
 
 @app.route('/companies/search', methods=['GET'])
 @require_api_key
